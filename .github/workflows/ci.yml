@@ -5,6 +5,12 @@ name: CI
 #   workflow_dispatch         → 手动触发（默认可重建镜像，也可只跑测试）
 #   pull_request              → 只跑测试，不构建
 # 平时开发改代码不触发这里，本机 scripts/check.sh 仍然是开发期的主要验证手段。
+#
+# 镜像推送目标：
+#   1) 始终推 GHCR：ghcr.io/<owner>/<repo>:{version,latest}
+#      用 GITHUB_TOKEN，无需额外 secrets
+#   2) 若配置了 DOCKERHUB_USERNAME + DOCKERHUB_TOKEN，额外推 Docker Hub
+#      镜像名默认 <DOCKERHUB_USERNAME>/115-media-hub，可用 DOCKERHUB_IMAGE 覆盖
 
 on:
   push:
@@ -21,9 +27,6 @@ on:
 
 permissions:
   contents: read
-
-env:
-  IMAGE_NAME: xianer235/115-media-hub
 
 jobs:
   test:
@@ -69,6 +72,11 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.publish)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      # Buildx GHA cache 写入需要 actions: write
+      actions: write
     concurrency:
       group: release-${{ github.ref }}
       # 发版构建一旦开始就让它跑完：后面再触发一次，不该把正在推的 tag 掐掉
@@ -88,10 +96,45 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      - name: Resolve image names
+        id: images
+        shell: bash
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          DOCKERHUB_IMAGE: ${{ secrets.DOCKERHUB_IMAGE }}
+        run: |
+          ghcr_image="ghcr.io/$(echo '${{ github.repository }}' | tr '[:upper:]' '[:lower:]')"
+          echo "ghcr=$ghcr_image" >> "$GITHUB_OUTPUT"
+
+          tags="${ghcr_image}:latest"$'\n'"${ghcr_image}:${{ steps.version.outputs.version }}"
+          dockerhub_enabled=false
+          if [[ -n "$DOCKERHUB_USERNAME" && -n "$DOCKERHUB_TOKEN" ]]; then
+            dockerhub_image="${DOCKERHUB_IMAGE:-${DOCKERHUB_USERNAME}/115-media-hub}"
+            dockerhub_image="$(echo "$dockerhub_image" | tr '[:upper:]' '[:lower:]')"
+            tags+=$'\n'"${dockerhub_image}:latest"$'\n'"${dockerhub_image}:${{ steps.version.outputs.version }}"
+            dockerhub_enabled=true
+            echo "dockerhub=$dockerhub_image" >> "$GITHUB_OUTPUT"
+          fi
+          echo "dockerhub_enabled=$dockerhub_enabled" >> "$GITHUB_OUTPUT"
+          {
+            echo "tags<<EOF"
+            echo "$tags"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Log in to Docker Hub
+        if: steps.images.outputs.dockerhub_enabled == 'true'
         uses: docker/login-action@v3
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -105,6 +148,11 @@ jobs:
           push: true
           build-args: |
             APP_VERSION=${{ steps.version.outputs.version }}
-          tags: |
-            ${{ env.IMAGE_NAME }}:latest
-            ${{ env.IMAGE_NAME }}:${{ steps.version.outputs.version }}
+          tags: ${{ steps.images.outputs.tags }}
+          labels: |
+            org.opencontainers.image.title=115-media-hub
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
