@@ -621,6 +621,75 @@ def _candidate_missing_episode_values(
     return {episode_no for episode_no in episode_values if episode_no not in normalized_existing}
 
 
+def _extract_manifest_covered_episodes(
+    manifest: Dict[str, Any],
+    episode_upper_bound: int = 0,
+) -> Set[int]:
+    """Read episode coverage from a share-tree / episode manifest payload."""
+    payload = manifest if isinstance(manifest, dict) else {}
+    values: Set[int] = set()
+    for raw_value in payload.get("covered_episodes", []) if isinstance(payload.get("covered_episodes"), list) else []:
+        try:
+            episode_no = max(0, int(raw_value or 0))
+        except (TypeError, ValueError):
+            continue
+        if episode_no > 0:
+            values.add(episode_no)
+    if not values:
+        for entry in payload.get("files", []) if isinstance(payload.get("files"), list) else []:
+            if not isinstance(entry, dict):
+                continue
+            for raw_value in entry.get("episodes", []) if isinstance(entry.get("episodes"), list) else []:
+                try:
+                    episode_no = max(0, int(raw_value or 0))
+                except (TypeError, ValueError):
+                    continue
+                if episode_no > 0:
+                    values.add(episode_no)
+    return _clamp_episode_values(values, episode_upper_bound=episode_upper_bound)
+
+
+def _manifest_missing_episode_values(
+    manifest: Dict[str, Any],
+    existing_episodes: Set[int],
+    episode_upper_bound: int = 0,
+) -> Set[int]:
+    covered = _extract_manifest_covered_episodes(manifest, episode_upper_bound=episode_upper_bound)
+    if not covered:
+        return set()
+    normalized_existing = _clamp_episode_values(existing_episodes or set(), episode_upper_bound=episode_upper_bound)
+    return {episode_no for episode_no in covered if episode_no not in normalized_existing}
+
+
+def _expand_candidate_episodes_with_manifest(
+    candidate: Dict[str, Any],
+    manifest_episodes: Set[int],
+) -> Set[int]:
+    """
+    Merge share-manifest episode coverage into the candidate title fields.
+
+    Channel titles often only advertise the latest episode (e.g.「更新至18集」)
+    while the share itself keeps growing. Expanding range/episode here lets the
+    normal missing-episode / precise-transfer path see the full coverage.
+    """
+    payload = candidate if isinstance(candidate, dict) else {}
+    merged = set(_candidate_episode_values(payload))
+    for raw_value in manifest_episodes or set():
+        try:
+            episode_no = max(0, int(raw_value or 0))
+        except (TypeError, ValueError):
+            continue
+        if episode_no > 0:
+            merged.add(episode_no)
+    if not merged:
+        return set()
+    ordered = sorted(merged)
+    payload["episode"] = max(ordered)
+    payload["range_start"] = min(ordered)
+    payload["range_end"] = max(ordered)
+    return set(ordered)
+
+
 def _resolve_recorded_episode_values(
     candidate: Dict[str, Any],
     selected_share_episode_values: Set[int],
@@ -1338,6 +1407,9 @@ __all__ = [
     "_candidate_anchor_episode",
     "_candidate_confident_episode_values",
     "_candidate_missing_episode_values",
+    "_extract_manifest_covered_episodes",
+    "_manifest_missing_episode_values",
+    "_expand_candidate_episodes_with_manifest",
     "_resolve_recorded_episode_values",
     "_evaluate_duplicate_receive_validation",
     "_candidate_episode_ledger_skip_reason",

@@ -4907,12 +4907,73 @@ async def run_subscription_task(
                     )
                     continue
                 if existing_episode_scan_ready and candidate_episode_values and candidate_episode_values.issubset(existing_folder_episodes):
-                    skipped_existing_candidates += 1
-                    await write_subscription_log(
-                        f"候选资源 #{index}（评分 {score}）集数 {episode_label} 目标目录已存在，继续尝试下一个",
-                        "warn",
-                    )
-                    continue
+                    # 标题集数目录已有，不代表分享里没有更新：很多频道标题只写「更新至 En」，
+                    # 分享本身持续追加新集。跳过前先用清单（预热或按需扫描）复核。
+                    title_existing_skip = True
+                    if candidate_link_type == provider_link_type:
+                        if (not candidate_manifest_payload) and candidate_manifest_cache_key:
+                            try:
+                                lazy_manifest = await _scan_subscription_share_tree_snapshot(
+                                    cookie_115,
+                                    candidate_share_task,
+                                    item,
+                                    max_depth=5,
+                                    max_entries=max(
+                                        0,
+                                        int(SUBSCRIPTION_SHARE_SCAN_NORMAL_MAX_ENTRIES or 0),
+                                    ),
+                                    per_request_timeout=max(
+                                        12,
+                                        int(SUBSCRIPTION_SHARE_SCAN_REQUEST_TIMEOUT_SECONDS or 12),
+                                    ),
+                                    force_refresh=False,
+                                )
+                            except Exception:
+                                lazy_manifest = {}
+                            lazy_reason = str(
+                                (lazy_manifest or {}).get("reason", "") or ""
+                            ).strip().lower()
+                            if (
+                                isinstance(lazy_manifest, dict)
+                                and lazy_manifest
+                                and lazy_reason in {"", "ok"}
+                            ):
+                                candidate_manifest_payload = lazy_manifest
+                                share_manifest_cache[candidate_manifest_cache_key] = lazy_manifest
+                        manifest_missing_episode_values = _manifest_missing_episode_values(
+                            candidate_manifest_payload if isinstance(candidate_manifest_payload, dict) else {},
+                            existing_folder_episodes,
+                            episode_upper_bound=single_season_episode_upper_bound,
+                        )
+                        if manifest_missing_episode_values:
+                            manifest_covered = _extract_manifest_covered_episodes(
+                                candidate_manifest_payload if isinstance(candidate_manifest_payload, dict) else {},
+                                episode_upper_bound=single_season_episode_upper_bound,
+                            )
+                            candidate_episode_values = _expand_candidate_episodes_with_manifest(
+                                candidate,
+                                manifest_covered,
+                            )
+                            episode = max(0, int(candidate.get("episode", 0) or 0))
+                            range_start = max(0, int(candidate.get("range_start", 0) or 0))
+                            range_end = max(0, int(candidate.get("range_end", 0) or 0))
+                            episode_label = _format_candidate_episode_label(candidate)
+                            title_existing_skip = False
+                            await write_subscription_log(
+                                (
+                                    f"候选资源 #{index}（评分 {score}）标题集数目录已有，"
+                                    f"分享清单另有缺失 {_format_episode_preview(manifest_missing_episode_values)}，"
+                                    "继续精查转存"
+                                ),
+                                "info",
+                            )
+                    if title_existing_skip:
+                        skipped_existing_candidates += 1
+                        await write_subscription_log(
+                            f"候选资源 #{index}（评分 {score}）集数 {episode_label} 目标目录已存在，继续尝试下一个",
+                            "warn",
+                        )
+                        continue
                 if existing_episode_scan_ready and candidate_episode_values:
                     overlap_existing = any(episode_no in existing_folder_episodes for episode_no in candidate_episode_values)
                     if overlap_existing:
