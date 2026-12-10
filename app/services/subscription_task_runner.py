@@ -2667,10 +2667,27 @@ async def _run_subscription_task_quark(
             }
             existing_episode_scan_ready = True
             if existing_folder_episodes:
+                max_existing_episode = max(existing_folder_episodes)
+                gap_episodes = {
+                    episode_no
+                    for episode_no in range(1, max_existing_episode + 1)
+                    if episode_no not in existing_folder_episodes
+                }
+                if single_season_episode_upper_bound > 0:
+                    gap_episodes = {
+                        episode_no
+                        for episode_no in gap_episodes
+                        if episode_no <= single_season_episode_upper_bound
+                    }
+                gap_tail = (
+                    f"，中间缺集 {_format_episode_preview(gap_episodes)}"
+                    if gap_episodes
+                    else ""
+                )
                 await write_subscription_log(
                     (
-                        f"夸克目标目录已识别 {len(existing_folder_episodes)} 集（最高 E{max(existing_folder_episodes)}，"
-                        f"样例 {_format_episode_preview(existing_folder_episodes)}）"
+                        f"夸克目标目录已识别 {len(existing_folder_episodes)} 集（最高 E{max_existing_episode}，"
+                        f"样例 {_format_episode_preview(existing_folder_episodes)}{gap_tail}）"
                     ),
                     "info",
                 )
@@ -4395,10 +4412,28 @@ async def run_subscription_task(
                 }
                 existing_episode_scan_ready = True
                 if existing_folder_episodes:
+                    max_existing_episode = max(existing_folder_episodes)
+                    gap_episodes = {
+                        episode_no
+                        for episode_no in range(1, max_existing_episode + 1)
+                        if episode_no not in existing_folder_episodes
+                    }
+                    if single_season_episode_upper_bound > 0:
+                        gap_episodes = {
+                            episode_no
+                            for episode_no in gap_episodes
+                            if episode_no <= single_season_episode_upper_bound
+                        }
+                    gap_tail = (
+                        f"，中间缺集 {_format_episode_preview(gap_episodes)}"
+                        if gap_episodes
+                        else ""
+                    )
                     await write_subscription_log(
                         (
-                            f"目标目录已识别 {len(existing_folder_episodes)} 集（最高 E{max(existing_folder_episodes)}，"
-                            f"样例 {_format_episode_preview(existing_folder_episodes)}），本次按缺失集优先导入"
+                            f"目标目录已识别 {len(existing_folder_episodes)} 集（最高 E{max_existing_episode}，"
+                            f"样例 {_format_episode_preview(existing_folder_episodes)}{gap_tail}），"
+                            "本次按缺失集优先导入"
                         ),
                         "info",
                     )

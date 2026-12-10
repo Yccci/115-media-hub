@@ -461,6 +461,30 @@ def _extract_single_parent_episode(value: str) -> int:
     return next(iter(episodes)) if len(episodes) == 1 else 0
 
 
+def _episodes_proven_by_existing_file(
+    task: Dict[str, Any],
+    file_name: str,
+    parent_path: str = "",
+    context_paths: Optional[List[str]] = None,
+) -> Set[int]:
+    """
+    目标目录「已落盘集数」专用：一个文件不能证明整段区间都在盘上。
+
+    文件名写成 ``E01-E18`` / 「更新至18集」时，``_extract_task_episodes_from_file_entry``
+    会展开成 1..18；若拿去当已存在集，E7 之前的真缺集会被误判为已有，手动追更
+    也就不再尝试。这里对多集解析只保留锚点集（最大集号）。
+    """
+    values = _extract_task_episodes_from_file_entry(
+        task,
+        file_name,
+        parent_path=parent_path,
+        context_paths=context_paths,
+    )
+    if len(values) <= 1:
+        return values
+    return {max(values)}
+
+
 def _extract_task_episodes_from_file_entry(
     task: Dict[str, Any],
     file_name: str,
@@ -1102,7 +1126,7 @@ def _scan_115_existing_tv_episodes(
                     queue.append((child_cid, depth + 1, child_path or rel_name))
             if is_dir:
                 continue
-            parsed_episodes = _extract_task_episodes_from_file_entry(task, rel_name or name, parent_path)
+            parsed_episodes = _episodes_proven_by_existing_file(task, rel_name or name, parent_path)
             if parsed_episodes:
                 episodes.update(parsed_episodes)
 
@@ -1165,7 +1189,7 @@ def _scan_quark_existing_tv_episodes(
                     queue.append((child_cid, depth + 1, child_path or rel_name))
             if is_dir:
                 continue
-            parsed_episodes = _extract_task_episodes_from_file_entry(task, rel_name or name, parent_path)
+            parsed_episodes = _episodes_proven_by_existing_file(task, rel_name or name, parent_path)
             if parsed_episodes:
                 episodes.update(parsed_episodes)
 
@@ -1403,6 +1427,7 @@ __all__ = [
     "_extract_numeric_episode_from_filename",
     "_extract_subscription_season_from_contexts",
     "_extract_task_episodes_from_file_entry",
+    "_episodes_proven_by_existing_file",
     "_candidate_episode_values",
     "_candidate_anchor_episode",
     "_candidate_confident_episode_values",
