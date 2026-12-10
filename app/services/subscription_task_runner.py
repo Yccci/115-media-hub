@@ -2120,6 +2120,7 @@ async def _write_subscription_search_diagnostics(search_stats: Dict[str, Any], l
     keyword_limit = int(payload.get("search_keyword_limit", 0) or 0)
     keyword_concurrency = int(payload.get("search_keyword_concurrency", 0) or 0)
     episode_total = int(payload.get("search_episode_total", 0) or 0)
+    episode_budget = int(payload.get("search_episode_budget", 0) or 0)
     per_channel_limit = int(payload.get("search_limit_per_channel", 0) or 0)
     total_limit = int(payload.get("search_total_limit", 0) or 0)
     max_pages = int(payload.get("search_max_pages", 0) or 0)
@@ -2128,7 +2129,12 @@ async def _write_subscription_search_diagnostics(search_stats: Dict[str, Any], l
     thread_limit = int(payload.get("search_thread_limit", 0) or 0)
     if keyword_limit > 0 or max_pages > 0 or request_timeout > 0 or channel_timeout > 0 or thread_limit > 0:
         total_limit_label = str(total_limit) if total_limit > 0 else "不截断"
-        episode_total_label = str(episode_total) if episode_total > 0 else "--"
+        if episode_total > 0:
+            episode_total_label = str(episode_total)
+        elif episode_budget > 0:
+            episode_total_label = f"自动/{episode_budget}"
+        else:
+            episode_total_label = "--"
         await write_subscription_log(
             (
                 f"{label}限速参数：关键词 {keyword_limit or '--'} 个，"

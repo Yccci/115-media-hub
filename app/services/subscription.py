@@ -910,16 +910,27 @@ def _resolve_subscription_search_episode_total(task: Dict[str, Any], total_episo
     return max(0, int(resolve_subscription_tv_total_episodes(payload, state_total=0) or 0))
 
 
+# 剧集总集数「自动识别」时，不能退回电影向的每频道 12 条：频道帖多是新集在前，
+# 12 条会被 E18..E7 填满，E1-E6 旧帖根本进不了候选。搜索预算按常见单季长度估算。
+SUBSCRIPTION_SEARCH_DEFAULT_TV_EPISODE_BUDGET = 30
+
+
 def _build_subscription_search_limits(task: Dict[str, Any], total_episodes: int = 0) -> Dict[str, int]:
     episode_total = _resolve_subscription_search_episode_total(task, total_episodes=total_episodes)
     page_size = max(1, int(TG_SEARCH_PAGE_LIMIT or 20))
     configured_max_pages = max(1, int(SUBSCRIPTION_SEARCH_CHANNEL_MAX_PAGES or TG_SEARCH_MAX_PAGES or 3))
-    if episode_total > 0:
-        channel_limit = max(1, episode_total * 5)
-        pansou_limit = max(1, episode_total * 10)
+    media_type = str((task or {}).get("media_type", "movie") or "movie").strip().lower()
+    search_episode_budget = episode_total
+    if search_episode_budget <= 0 and media_type == "tv":
+        search_episode_budget = max(1, int(SUBSCRIPTION_SEARCH_DEFAULT_TV_EPISODE_BUDGET or 30))
+    if search_episode_budget > 0 and media_type == "tv":
+        channel_limit = max(1, search_episode_budget * 5)
+        pansou_limit = max(1, search_episode_budget * 10)
         max_pages = min(configured_max_pages, max(1, (channel_limit + page_size - 1) // page_size))
         return {
+            # episode_total 仍回真实已知值（0=自动识别）；budget 只影响召回上限
             "episode_total": episode_total,
+            "episode_budget": search_episode_budget,
             "channel_limit_per_keyword": channel_limit,
             "channel_max_pages": max_pages,
             "channel_page_size": page_size,
@@ -928,6 +939,7 @@ def _build_subscription_search_limits(task: Dict[str, Any], total_episodes: int 
         }
     return {
         "episode_total": 0,
+        "episode_budget": 0,
         "channel_limit_per_keyword": max(1, int(TG_SEARCH_MATCH_LIMIT_PER_CHANNEL or 12)),
         "channel_max_pages": min(configured_max_pages, max(1, int(TG_SEARCH_MAX_PAGES or 3))),
         "channel_page_size": page_size,
@@ -1714,6 +1726,7 @@ async def find_subscription_task_match_candidate_by_search(
             "search_keyword_concurrency": int(SUBSCRIPTION_SEARCH_KEYWORD_CONCURRENCY),
             "search_keyword_elapsed_seconds": keyword_search_elapsed_seconds,
             "search_episode_total": int(search_limits.get("episode_total", 0) or 0),
+            "search_episode_budget": int(search_limits.get("episode_budget", 0) or 0),
             "search_limit_per_channel": int(search_limits.get("channel_limit_per_keyword", 0) or 0),
             "search_total_limit": int(search_limits.get("channel_total_limit", 0) or 0),
             "search_max_pages": int(search_limits.get("channel_max_pages", 0) or 0),
